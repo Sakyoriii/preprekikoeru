@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Internal docs & handoff notes (do not push)
+HANDOFF.md
+docs/
+
+# Local raw samples & quarantine (never commit)
+样本/
+_quarantine/
+
+# Unused/scratch fixtures (keep only masked post-{before,after,twobuy}.html for tests)
+tests/fixtures/_*
+tests/fixtures/MASK-REPORT.txt
+tests/fixtures/pan-share-*.html
+tests/fixtures/post-other.html
+
+# Preview, OCR & scratch outputs
+tools/_preview/
+tools/_ocr_*
+tools/_tmp/
+tools/ocr_mask.ps1
+*.bak
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini

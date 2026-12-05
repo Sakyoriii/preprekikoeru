@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "jsdom": "^22.1.0"
+  },
+  "name": "preprekikoeru",
+  "private": true,
+  "scripts": {
+    "test": "node tests/parser.test.js && node tests/ui.test.js",
+    "preview": "node tools/preview_panel.js"
+  }
+}
