@@ -2,9 +2,9 @@
 
 **把论坛帖子变成已解析、可限额购入、自动推送下载的采集队列——`prekikoeru` 的上游采集面板。**
 
-![Version](https://img.shields.io/badge/version-0.11.5-blue)
+![Version](https://img.shields.io/badge/version-0.11.6-blue)
 ![Userscript](https://img.shields.io/badge/userscript-Tampermonkey%20%7C%20Violentmonkey-00485B)
-![Tests](https://img.shields.io/badge/tests-207%20passing-2c8a4b)
+![Tests](https://img.shields.io/badge/tests-210%20passing-2c8a4b)
 ![Zero Build](https://img.shields.io/badge/build-single--file%20JS-4B5563)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -129,7 +129,7 @@ https://raw.githubusercontent.com/Sakyoriii/preprekikoeru/main/preprekikoeru.use
 
 1. 安装 [Tampermonkey](https://www.tampermonkey.net/)；
 2. 新建脚本，将仓库根目录的 [`preprekikoeru.user.js`](preprekikoeru.user.js) 全文粘贴并保存；
-3. 打开任意南+ 镜像站（`*.level-plus.net` / `*.south-plus.net` / `*.north-plus.net` / 任意 `*-plus.net|com|org`），右下角即出现 `preprekikoeru v0.11.5` 悬浮面板。
+3. 打开任意南+ 镜像站（`*.level-plus.net` / `*.south-plus.net` / `*.north-plus.net` / 任意 `*-plus.net|com|org`），右下角即出现 `preprekikoeru v0.11.6` 悬浮面板。
 
 ### 上手流程
 
@@ -199,7 +199,7 @@ MP3：https://pan.baidu.com/s/...              → 排除（推送跳过，清�
 <details>
 <summary><strong>常见问题排查（点击展开）</strong></summary>
 
-* **改了脚本但面板表现没变**：看面板标题旁的版本号小字（如 `v0.11.5`），确认 Tampermonkey 里已保存最新版本并刷新了南+ 与网盘工作页。
+* **改了脚本但面板表现没变**：看面板标题旁的版本号小字（如 `v0.11.6`），确认 Tampermonkey 里已保存最新版本并刷新了南+ 与网盘工作页。
 * **开启自动购买后没有立刻买**：这是安全阀设计——刚勾上「自动购买」不会当场扣费，需要刷新页面才生效；可在设置页看「最近一次判断」或点「复制购买诊断」查看拦截原因（如 `over-post` / `over-day` / `no-button`）。
 * **推送一直停在「待推送」**：打开设置页看工作页状态是否在线；若工作页之前被关闭导致锁卡住，点「重试失败项」会自动释放锁并重新排队。
 * **提示「需验证码」**：不要连点重试，切到已打开的百度网盘工作页手动完成验证，再点横幅或南+ 面板上的「我已验证，继续」即可。
@@ -234,7 +234,7 @@ preprekikoeru.user.js
 # 安装测试依赖（仅 jsdom）
 npm install
 
-# 运行全量测试（101 解析器测试 + 106 UI/工作页测试 = 207 项）
+# 运行全量测试（104 解析器测试 + 106 UI/工作页测试 = 210 项）
 npm test
 
 # 生成面板外观静态预览 HTML（输出到 tools/_preview/）
@@ -251,7 +251,7 @@ npm run preview
 | 路径 | 内容 |
 | --- | --- |
 | `preprekikoeru.user.js` | 用户脚本主体（单文件即装即用） |
-| `tests/parser.test.js` | 解析核心、规则配置、筛选与导出单元测试（101 项） |
+| `tests/parser.test.js` | 解析核心、规则配置、筛选与导出单元测试（104 项） |
 | `tests/ui.test.js` | 列表/帖子面板、自动购买、推送工作页与验证码流程冒烟测试（106 项） |
 | `tests/fixtures/` | 脱敏页面结构样本（仅留 DOM 骨架与技术 token） |
 | `tools/` | 样本脱敏脚本（`mask_samples.py`）、结构大纲（`outline.py`）与面板预览生成（`preview_panel.js`） |

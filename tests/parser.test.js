@@ -796,6 +796,57 @@ test('关掉保留优先（keepPan）时，排除规则（excludePan）仍独立
   CORE.applyRules(CORE.defaultRules);
 });
 
+console.log('\n[12] 0.11.6：跨楼层网盘兜底 + 带空格解压码');
+test('1F 公开网盘链接 + B1F 楼主放付费解压码：同时捞出 1F 网盘与 B1F 售价/解压码', () => {
+  const html = opPage([
+    '<p>自购证明：</p><p>通过网盘分享的文件：261206<br>' +
+    '链接：https://pan.baidu.com/s/1zIzpMYmBKUannXXVm6wskw?pwd=9ves 提取码: 9ves<br>' +
+    '分卷压缩 改后缀为RJxxx.zip.001</p>',
+    {
+      uid: 100, pid: 9901,
+      html: '<h6 class="quote">此帖售价 3 SP币,已有 382 人购买</h6>' +
+        '<blockquote class="blockquote">解压码: KSKBL ZDJD</blockquote>'
+    }
+  ], 100);
+  const url = 'https://level-plus.net/read.php?tid-3029999.html';
+  const p = CORE.parsePostDocument(new JSDOM(html, { url }).window.document, url);
+  assert.strictEqual(p.price, 3);
+  assert.strictEqual(p.pan.length, 1, JSON.stringify(p.pan));
+  assert.strictEqual(p.pan[0].surl, '1zIzpMYmBKUannXXVm6wskw');
+  assert.strictEqual(p.pan[0].pwd, '9ves');
+  const unz = p.codes.filter(c => c.unzip);
+  assert.strictEqual(unz.length, 1, JSON.stringify(p.codes));
+  assert.strictEqual(unz[0].code, 'KSKBL ZDJD');
+});
+
+test('1F 放付费解压码 + B1F 同楼主回帖放网盘链接：补扫楼主其他楼层捞出链接', () => {
+  const html = opPage([
+    '<h6 class="quote">此帖售价 3 SP币</h6><blockquote>解压码: pass1234</blockquote>',
+    {
+      uid: 100, pid: 9902,
+      html: '<p>补链：https://pan.baidu.com/s/1FloorTwoPan 提取码: ab12</p>'
+    },
+    {
+      uid: 200, pid: 9903,
+      html: '<p>路人回复：https://pan.baidu.com/s/1StrangerPan</p>'
+    }
+  ], 100);
+  const url = 'https://level-plus.net/read.php?tid-3029998.html';
+  const p = CORE.parsePostDocument(new JSDOM(html, { url }).window.document, url);
+  assert.strictEqual(p.price, 3);
+  assert.deepStrictEqual(p.pan.map(x => x.surl), ['1FloorTwoPan']);
+  assert.strictEqual(p.pan[0].pwd, 'ab12');
+});
+
+test('带空格解压码完整提取，且不被后续中文说明或提取码污染', () => {
+  const a = CORE.extractCodes('解压码: KSKBL ZDJD', { bare: false });
+  assert.strictEqual(a[0].code, 'KSKBL ZDJD');
+  assert.strictEqual(a[0].unzip, true);
+  const b = CORE.extractCodes('解压码: ab12 提取码: cd34', { bare: false });
+  assert.strictEqual(b.filter(x => x.unzip)[0].code, 'ab12');
+  assert.strictEqual(b.filter(x => !x.unzip)[0].code, 'cd34');
+});
+
 console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败');
 if (failures.length) {
   failures.forEach(f => {

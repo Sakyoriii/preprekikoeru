@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         preprekikoeru
 // @namespace    https://github.com/Sakyoriii/preprekikoeru
-// @version      0.11.5
+// @version      0.11.6
 // @description  南+ 列表悬停入队、帖子解析（RJ / 售价 / 自购证明 / 网盘 / 提取码 / 解压码）、限额自动购买与百度网盘工作页自动推送，作为 prekikoeru 的上游采集面板。
 // @author       Sakyoriii
 // @match        *://*/*
@@ -232,7 +232,7 @@
       var seen = {}, out = [];
       function add(code, kind, unzip) {
         code = String(code || '').trim();
-        if (!code || code.length < 2 || code.length > 24) return;
+        if (!code || code.length < 2 || code.length > 32) return;
         if (/^https?:/i.test(code)) return;
         if (/^RJ$/i.test(code)) return;          // 「解压码 RJ」这类残片不是码
         var key = code.toLowerCase();
@@ -246,7 +246,19 @@
         if (!re) return;
         matchAll(re, s).forEach(function (m) {
           // 第 1 个捕获组就是码；没有捕获组时退回整段
-          add(m[1] || m[0], 'keyword', unzip);
+          var val = m[1] || m[0];
+          // 解压码可能包含空格（如「解压码: KSKBL ZDJD」）：若同一行剩余部分是纯 ASCII 词段且不含其他关键词/URL，一并收入
+          if (unzip && m[1]) {
+            var end = m.index + m[0].length;
+            var nl = s.indexOf('\n', end);
+            var rest = s.slice(end, nl < 0 ? s.length : nl).replace(/[ \t]+$/, '');
+            if (/^(?:[ \t]+[A-Za-z0-9._\-]{1,16})+$/.test(rest) &&
+                !/\b(?:pwd|pw|code|https?)\b|pan\.baidu/i.test(rest) &&
+                (val.length + rest.length) <= 32) {
+              val = val + rest;
+            }
+          }
+          add(val, 'keyword', unzip);
         });
       }
       // 「提取码 / pwd / code」→ 网盘提取码；「密码 / 解压*」→ 压缩包密码
@@ -507,6 +519,35 @@
         p.source = (proofText && proofText.indexOf(p.surl) >= 0) ? 'proof' : 'loose';
         pan.push(p);
       });
+      // 跨楼层兜底（常见写法：楼主在 1F 公开网盘链接，把付费解压码/提取码放在 B1F 自己的回帖里；或反之）：
+      // 仅当主售价块所在楼层一条非自购证明网盘链接都没扫到时，补扫楼主首帖（#td_tpc）及楼主本人的其他楼层。
+      if (!pan.some(function (p) { return p && p.source !== 'proof'; })) {
+        var extraNodes = [];
+        var opFirst = tpcCell || doc.querySelector('#read_tpc') || tpc;
+        if (opFirst && opFirst !== scope && !(scope.contains && scope.contains(opFirst))) {
+          extraNodes.push(opFirst);
+        }
+        if (opUid && doc.querySelectorAll) {
+          Array.prototype.slice.call(doc.querySelectorAll('tr')).forEach(function (tr) {
+            if (!tr.querySelector('a[href*="uid-' + opUid + '"]')) return;
+            var floor = tr.querySelector('[id^="read_"], .tpc_content');
+            if (!floor || floor === scope) return;
+            if (scope.contains && scope.contains(floor)) return;
+            if (extraNodes.some(function (n) { return n === floor || (n.contains && n.contains(floor)); })) return;
+            extraNodes.push(floor);
+          });
+        }
+        extraNodes.forEach(function (node) {
+          var found = panFromNode(node);
+          if (!found.length) return;
+          found.forEach(function (p) {
+            if (pan.some(function (q) { return q.surl === p.surl; })) return;
+            p.source = (proofText && proofText.indexOf(p.surl) >= 0) ? 'proof' : 'loose';
+            pan.push(p);
+          });
+          scopeText = scopeText + '\n' + visibleText(node);
+        });
+      }
       pan = dedupePan(pan);
       // 同一行的「链接 … 提取码 xxxx」按行配对（多链接多码时也能各自对上）
       pan.forEach(function (p) {
@@ -837,7 +878,7 @@
     }
 
     return {
-      version: '0.11.5',
+      version: '0.11.6',
       textOf: textOf,
       normalize: normalize,
       oneLine: oneLine,
