@@ -847,6 +847,46 @@ test('带空格解压码完整提取，且不被后续中文说明或提取码�
   assert.strictEqual(b.filter(x => !x.unzip)[0].code, 'cd34');
 });
 
+console.log('\n[13] 0.11.7：测试链接默认排除 + share/init surl 归一去重');
+test('购买块外「测试链接」标 excluded，购买块内正式链接保留', () => {
+  const p = parseHtml(
+    '<p>测试链接: <a href="https://pan.baidu.com/s/1F8NF-vkl2ypt_sLIIViQAg">https://pan.baidu.com/s/1F8NF-vkl2ypt_sLIIViQAg</a></p>' +
+    '<h6 class="quote">此帖售价 2 SP币,已有 126 人购买</h6>' +
+    '<blockquote>链接: https://pan.baidu.com/s/15NDJ798EjYT186MKYY9ERg?pwd=peko 提取码: peko<br>解压密码: RJ01647434</blockquote>'
+  );
+  const bySurl = {};
+  p.pan.forEach(x => { bySurl[x.surl] = x; });
+  assert.strictEqual(p.pan.length, 2);
+  assert.strictEqual(bySurl['15NDJ798EjYT186MKYY9ERg'].excluded, false);
+  assert.strictEqual(bySurl['1F8NF-vkl2ypt_sLIIViQAg'].excluded, true);
+});
+
+test('试听/试看/测活/预览默认排除；保留优先与包含词不误杀', () => {
+  const p = parseHtml('<h6 class="quote">此帖售价 2 SP币</h6><blockquote>' +
+    '测活：https://pan.baidu.com/s/1ProbeLink<br>' +
+    '试听：https://pan.baidu.com/s/1SampleLink<br>' +
+    '原档+试听：https://pan.baidu.com/s/1KeepSample<br>' +
+    '下载（内含预览图）：https://pan.baidu.com/s/1IncPreview' +
+    '</blockquote>');
+  const bySurl = {};
+  p.pan.forEach(x => { bySurl[x.surl] = x; });
+  assert.strictEqual(bySurl['1ProbeLink'].excluded, true);
+  assert.strictEqual(bySurl['1SampleLink'].excluded, true);
+  assert.strictEqual(bySurl['1KeepSample'].excluded, false);
+  assert.strictEqual(bySurl['1IncPreview'].excluded, false);
+});
+
+test('/s/1AbCd 与 /share/init?surl=AbCd 归一为同 1 条链接（不重复入队）', () => {
+  const list = CORE.extractPan(
+    'https://pan.baidu.com/s/1SameShareLink\n' +
+    'https://pan.baidu.com/share/init?surl=SameShareLink&pwd=peko'
+  );
+  assert.strictEqual(list.length, 1, JSON.stringify(list));
+  assert.strictEqual(list[0].surl, '1SameShareLink');
+  assert.strictEqual(list[0].pwd, 'peko');
+  assert.strictEqual(list[0].url, 'https://pan.baidu.com/s/1SameShareLink?pwd=peko');
+});
+
 console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败');
 if (failures.length) {
   failures.forEach(f => {

@@ -1183,6 +1183,141 @@ async function main() {
     assert.strictEqual(wCapPanel.__store['spc:push:v1'][0].status, 'opened');
   });
 
+  console.log('\n[26] 0.11.7：防重复推送（测试链接跳过 / 老配置升级 / 终态与 surl 校验 / 单工作页互斥）');
+  // 1) 帖子含「测试链接」+ 购买块正式链接：自动购买后只排入正式链接（1 条），不推测试链接
+  const TESTLINK_BEFORE = '<!DOCTYPE html><html><head><title>[自购][RJ01647434] 样本</title></head><body>' +
+    '<div id="read_tpc"><div class="tpc_content">' +
+    '<p>测试链接: <a href="https://pan.baidu.com/s/1TestOnlyLink">https://pan.baidu.com/s/1TestOnlyLink</a></p>' +
+    '<h6 class="quote">此帖售价 2 SP币 ' +
+    '<input type="button" value="购买" onclick="location.href=\'job.php?action=buytopic&tid=111&pid=tpc&verify=v1\'"></h6>' +
+    '<blockquote>购买后可见</blockquote></div></div></body></html>';
+  const TESTLINK_AFTER = '<!DOCTYPE html><html><head><title>[自购][RJ01647434] 样本</title></head><body>' +
+    '<div id="read_tpc"><div class="tpc_content">' +
+    '<p>测试链接: <a href="https://pan.baidu.com/s/1TestOnlyLink">https://pan.baidu.com/s/1TestOnlyLink</a></p>' +
+    '<h6 class="quote">此帖售价 2 SP币</h6>' +
+    '<blockquote>链接: https://pan.baidu.com/s/1RealPaidLink?pwd=peko 提取码: peko<br>解压密码: RJ01647434</blockquote>' +
+    '</div></div></body></html>';
+  let tlHits = 0;
+  const wTestLink = makeWindow(LIST_HTML, 'https://www.level-plus.net/index.php?fid-100.html', {
+    store: {
+      'spc:conf:v1': {
+        rev: 2,
+        buy: { on: true, maxPost: 5, maxDay: 0 },
+        dl: { on: true },
+        // 故意塞入旧版默认 excludePan，顺带验证老配置自动升级
+        rules: { excludePan: { on: true, re: 'MP3|轻量|lite|歌词|字幕|台词' } }
+      }
+    },
+    xhr: function (o) {
+      if (/buytopic/.test(o.url)) { setTimeout(() => o.onload({ status: 200, responseText: 'ok' }), 0); return; }
+      tlHits++;
+      setTimeout(() => o.onload({ status: 200, responseText: tlHits === 1 ? TESTLINK_BEFORE : TESTLINK_AFTER }), 0);
+    }
+  });
+  await sleep(40);
+  hover(wTestLink, wTestLink.document.querySelectorAll('[data-spc-tid]')[0])
+    .dispatchEvent(new wTestLink.MouseEvent('click', { bubbles: true }));
+  await sleep(1200);
+  test('含测试链接的帖子购买后仅推送正式链接，且老默认 excludePan 自动升级', () => {
+    const q = wTestLink.__store['spc:push:v1'];
+    assert.ok(q && q.length === 1, JSON.stringify(q));
+    assert.ok(q[0].url.indexOf('1RealPaidLink') >= 0, JSON.stringify(q));
+    assert.strictEqual(q[0].pwd, 'peko');
+    const exclTags = wTestLink.document.querySelectorAll('.spc-item .spc-tag.spc-excl');
+    assert.strictEqual(exclTags.length, 1);
+  });
+
+  // 2) 用户自定义 excludePan 不被覆盖
+  const wCustomRule = makeWindow(LIST_HTML, 'https://www.level-plus.net/index.php?fid-100.html', {
+    store: {
+      'spc:conf:v1': {
+        rev: 2,
+        rules: { excludePan: { on: true, re: 'MP3|自定义保留' } }
+      }
+    }
+  });
+  await sleep(40);
+  wCustomRule.document.querySelector('#spc-root .spc-gear').dispatchEvent(new wCustomRule.MouseEvent('click', { bubbles: true }));
+  test('用户自定义 excludePan 正则加载时保持原样不被覆盖', () => {
+    const inp = wCustomRule.document.querySelector('#spc-conf .spc-rule[data-key="excludePan"] .spc-re');
+    assert.strictEqual(inp.value, 'MP3|自定义保留');
+  });
+
+  // 3) 终态推送项绝不重复点下载
+  let doneDlClicks = 0;
+  const wDoneGuard = makeWindow(
+    '<!DOCTYPE html><html><body><button id="dlBtn">下载</button><a id="cliBtn" href="baiduyun://dl">使用客户端下载</a></body></html>',
+    'https://pan.baidu.com/s/1AlreadyDone',
+    {
+      store: {
+        'spc:push:worker': true,
+        'spc:push:current': '3024070|https://pan.baidu.com/s/1AlreadyDone',
+        'spc:push:v1': [{
+          id: '3024070|https://pan.baidu.com/s/1AlreadyDone', tid: '3024070',
+          url: 'https://pan.baidu.com/s/1AlreadyDone?pwd=peko', pwd: 'peko', status: 'dispatch-sent'
+        }]
+      }
+    }
+  );
+  await sleep(40);
+  const doneBtn = wDoneGuard.document.getElementById('dlBtn');
+  doneBtn.getBoundingClientRect = () => ({ width: 80, height: 30, top: 10, left: 10 });
+  doneBtn.addEventListener('click', () => { doneDlClicks++; });
+  wDoneGuard.__spcRunShare('3024070|https://pan.baidu.com/s/1AlreadyDone', { startDelay: 10, pollDelay: 20 });
+  await sleep(120);
+  test('已完成的推送项（dispatch-sent）再次进入 panRunShare 绝不重复点击下载', () => {
+    assert.strictEqual(doneDlClicks, 0);
+    assert.strictEqual(wDoneGuard.__store['spc:push:current'], '');
+  });
+
+  // 4) 当前分享页 surl 与推送项不一致时绝不在错页点击下载
+  let mismatchDlClicks = 0;
+  const wMismatch = makeWindow(
+    '<!DOCTYPE html><html><body><button id="dlBtn">下载</button></body></html>',
+    'https://pan.baidu.com/s/1PageOldShare',
+    {
+      store: {
+        'spc:push:worker': true,
+        'spc:push:current': '3024071|https://pan.baidu.com/s/1PageNewShare',
+        'spc:push:v1': [{
+          id: '3024071|https://pan.baidu.com/s/1PageNewShare', tid: '3024071',
+          url: 'https://pan.baidu.com/s/1PageNewShare?pwd=peko', pwd: 'peko', status: 'opening'
+        }]
+      }
+    }
+  );
+  await sleep(40);
+  const misBtn = wMismatch.document.getElementById('dlBtn');
+  misBtn.getBoundingClientRect = () => ({ width: 80, height: 30, top: 10, left: 10 });
+  misBtn.addEventListener('click', () => { mismatchDlClicks++; });
+  wMismatch.__spcRunShare('3024071|https://pan.baidu.com/s/1PageNewShare', { startDelay: 10, pollDelay: 20 });
+  await sleep(120);
+  test('分享页 surl 与当前推送项不匹配时绝不误点下载', () => {
+    assert.strictEqual(mismatchDlClicks, 0);
+    assert.strictEqual(wMismatch.__store['spc:push:v1'][0].status, 'opening');
+  });
+
+  // 5) 多标签页单工作页互斥：已有活跃 owner 时，第二个普通 pan 标签页绝不抢单
+  const sharedPanStore = {
+    'spc:push:worker': true,
+    'spc:push:owner': { id: 'tab_active_other', at: Date.now() },
+    'spc:push:v1': [{ id: '99|https://pan.baidu.com/s/1Race', tid: '99', url: 'https://pan.baidu.com/s/1Race', status: 'pending' }]
+  };
+  const wSecondTab = makeWindow('<!DOCTYPE html><html><body></body></html>', 'https://pan.baidu.com/', { store: sharedPanStore });
+  await sleep(950);
+  test('已有活跃工作页 owner 时，另开的普通 pan.baidu.com 标签页绝不抢单', () => {
+    assert.strictEqual(wSecondTab.__store['spc:push:v1'][0].status, 'pending');
+    assert.strictEqual(wSecondTab.__store['spc:push:owner'].id, 'tab_active_other');
+  });
+  // 显式通过 #spc-worker 打开的新工作页可以强制接管 owner
+  const wForceWorker = makeWindow('<!DOCTYPE html><html><body></body></html>', 'https://pan.baidu.com/#spc-worker', { store: sharedPanStore });
+  await sleep(950);
+  test('带 #spc-worker 的新工作页可接管租约并正常取走 pending 任务', () => {
+    assert.notStrictEqual(wForceWorker.__store['spc:push:owner'].id, 'tab_active_other');
+    assert.strictEqual(wForceWorker.__store['spc:push:v1'][0].status, 'opening');
+    assert.strictEqual(wForceWorker.__store['spc:push:current'], '99|https://pan.baidu.com/s/1Race');
+  });
+
   console.log('\n结果：' + passed + ' 通过，' + failures.length + ' 失败');
   if (failures.length) {
     failures.forEach(f => {

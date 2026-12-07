@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         preprekikoeru
 // @namespace    https://github.com/Sakyoriii/preprekikoeru
-// @version      0.11.6
+// @version      0.11.7
 // @description  南+ 列表悬停入队、帖子解析（RJ / 售价 / 自购证明 / 网盘 / 提取码 / 解压码）、限额自动购买与百度网盘工作页自动推送，作为 prekikoeru 的上游采集面板。
 // @author       Sakyoriii
 // @match        *://*/*
@@ -49,7 +49,7 @@
         re: '(?:解压密码|解壓密碼|解压码|解压碼|密码|密碼)\\s*(?:[:：=]|是|为)?\\s*([A-Za-z0-9_\\-]{2,24})' },
       { key: 'proof', name: '自购证明关键词', re: '自购证明', flags: '' },
       { key: 'excludePan', name: '排除链接', flags: 'i',
-        re: 'MP3|轻量|lite|歌词|字幕|台词' },
+        re: 'MP3|轻量|lite|歌词|字幕|台词|测试|测活|试听|试看|预览' },
       { key: 'keepPan', name: '保留优先', flags: 'i',
         re: '原档|特典|無損|无损|WAV|FLAC' },
       { key: 'includeWord', name: '包含词', flags: 'i',
@@ -174,7 +174,7 @@
           var im = PAN_INIT_RE.exec(token);
           if (im) {
             var qm = PAN_SURL_PARAM_RE.exec('?' + im[1].replace(/^\?/, ''));
-            if (qm) surl = qm[1];
+            if (qm) surl = qm[1].charAt(0) === '1' ? qm[1] : ('1' + qm[1]);
           }
         }
         if (!surl) return;
@@ -878,7 +878,7 @@
     }
 
     return {
-      version: '0.11.6',
+      version: '0.11.7',
       textOf: textOf,
       normalize: normalize,
       oneLine: oneLine,
@@ -945,6 +945,64 @@
   var KEY_PUSH_CURRENT = 'spc:push:current';
   var KEY_PUSH_HB = 'spc:push:hb';
   var KEY_PUSH_CAPTCHA = 'spc:push:captcha';
+  var KEY_PUSH_OWNER = 'spc:push:owner';
+  var PAN_OWNER_TTL = 15000;
+  var panNavigating = false;
+
+  function panTabId() {
+    if (window.__spcTabId) return window.__spcTabId;
+    var id = '';
+    try {
+      id = sessionStorage.getItem('spc:tab:id') || '';
+      if (!id) {
+        id = 't' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+        sessionStorage.setItem('spc:tab:id', id);
+      }
+    } catch (e) {
+      id = 't' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    }
+    window.__spcTabId = id;
+    return id;
+  }
+  function panIsOwnerAlive(owner) {
+    return !!(owner && owner.id && owner.at && (Date.now() - Number(owner.at) < PAN_OWNER_TTL));
+  }
+  function panHasWorkerHash() {
+    return /#spc-worker\b/i.test(String(location.hash || ''));
+  }
+  function panHasWorkerFlag() {
+    if (panHasWorkerHash()) return true;
+    try { return sessionStorage.getItem('spc:tab:worker') === '1'; } catch (e) { return false; }
+  }
+  function panMarkWorkerTab() {
+    try { sessionStorage.setItem('spc:tab:worker', '1'); } catch (e) {}
+  }
+  function panClaimOwner(force) {
+    var myId = panTabId();
+    var curOwner = gmGet(KEY_PUSH_OWNER, null);
+    if (!force && panIsOwnerAlive(curOwner) && curOwner.id !== myId) return false;
+    gmSet(KEY_PUSH_OWNER, { id: myId, at: Date.now() });
+    panMarkWorkerTab();
+    return true;
+  }
+  function panOwnsWorker() {
+    var myId = panTabId();
+    var curOwner = gmGet(KEY_PUSH_OWNER, null);
+    if (curOwner && curOwner.id === myId) return true;
+    if (!panIsOwnerAlive(curOwner) && panHasWorkerFlag()) return panClaimOwner(false);
+    return false;
+  }
+  function panIsActivePushStatus(st) {
+    return st === 'opening' || st === 'pending';
+  }
+  function panSurlFromUrl(u) {
+    var s = String(u || '');
+    var m = s.match(/\/s\/([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    var q = s.match(/(?:^|[?&])surl=([A-Za-z0-9_-]+)/i);
+    if (q) return q[1].charAt(0) === '1' ? q[1] : ('1' + q[1]);
+    return '';
+  }
 
   /* ============================================================
    * P2 推送工作页（pan.baidu.com）
@@ -1303,9 +1361,23 @@
   function panRunShare(id, testOpts) {
     if (!panIsSharePage()) return;
     if (window.__spcPushRan === id) return;
-    window.__spcPushRan = id;
     var item = panPushList().filter(function (x) { return x.id === id; })[0];
     if (!item) return panFinish(id, 'failed', '队列里没这条');
+    // 已完成的推送项绝不重复执行（防多标签页/页面重载二次推送）
+    if (!panIsActivePushStatus(item.status)) {
+      if (panCurrent() === id) gmSet(KEY_PUSH_CURRENT, '');
+      return;
+    }
+    var pageSurl = panCurrentSurl();
+    var itemSurl = panSurlFromUrl(item.url);
+    if (pageSurl && itemSurl && pageSurl !== itemSurl) {
+      if (!/jsdom/i.test(navigator.userAgent || '') && panOwnsWorker() && item.url && !panNavigating) {
+        panNavigating = true;
+        location.href = item.url;
+      }
+      return;
+    }
+    window.__spcPushRan = id;
 
     var opt = testOpts || {};
     var isJsdom = /jsdom/i.test(navigator.userAgent || '');
@@ -1434,6 +1506,11 @@
       } catch (e) {}
 
       if (!didDownload) {
+        var latestDl = panPushList().filter(function (x) { return x.id === id; })[0];
+        if (!latestDl || !panIsActivePushStatus(latestDl.status)) {
+          if (panCurrent() === id) gmSet(KEY_PUSH_CURRENT, '');
+          return;
+        }
         if (!didSelect) {
           var sel = panClickText(['全选'], 4);
           if (sel) { didSelect = true; setTimeout(step, 600); return; }
@@ -1466,6 +1543,11 @@
       }
       var hit = panFindClientTarget();
       if (hit) {
+        var latestCli = panPushList().filter(function (x) { return x.id === id; })[0];
+        if (!latestCli || !panIsActivePushStatus(latestCli.status)) {
+          if (panCurrent() === id) gmSet(KEY_PUSH_CURRENT, '');
+          return;
+        }
         var desc = {
           tag: hit.el.tagName, cls: String(hit.el.className || '').slice(0, 60),
           text: String(hit.el.textContent || '').replace(/\s+/g, '').slice(0, 20),
@@ -1493,9 +1575,11 @@
   function panNext() {
     if (gmGet(KEY_PUSH_WORKER, false) !== true) return;
     if (gmGet(KEY_PUSH_CAPTCHA, null)) return;
+    if (panNavigating || !panOwnsWorker()) return;
     if (panCurrent()) return;
     var next = panPushList().filter(function (x) { return x.status === 'pending'; })[0];
     if (!next) return;
+    panNavigating = true;
     gmSet(KEY_PUSH_CURRENT, next.id);
     panUpdatePush(next.id, { status: 'opening', error: '' });
     location.href = next.url;
@@ -1519,11 +1603,7 @@
   }
 
   function panCurrentSurl() {
-    var m = String(location.pathname || '').match(/\/s\/([A-Za-z0-9_-]+)/);
-    if (m) return m[1];
-    var q = String(location.search || '').match(/(?:^|[?&])surl=([A-Za-z0-9_-]+)/i);
-    if (q) return q[1].charAt(0) === '1' ? q[1] : ('1' + q[1]);
-    return '';
+    return panSurlFromUrl(String(location.pathname || '') + String(location.search || ''));
   }
 
   /** 从分享页接口响应里截文件列表（只认分享页上的 /share/list 或 /api/sharedownload，绝不抓用户自己网盘 /api/list） */
@@ -1699,13 +1779,33 @@
       window.__spcPanNoteReq = panNoteReq;
       if (/jsdom/i.test(navigator.userAgent || '')) window.__spcRunShare = panRunShare;
     } catch (e) {}
-    function beat() { gmSet(KEY_PUSH_HB, Date.now()); }
-    beat();
     var isJsdom = /jsdom/i.test(navigator.userAgent || '');
+    // 单工作页租约互斥：只允许唯一活跃工作页驱动队列，防止用户另开网盘标签页抢单或重复推送
+    var forceClaim = panHasWorkerHash();
+    var canClaim = forceClaim || panHasWorkerFlag() || !panIsSharePage();
+    if (!canClaim) {
+      var curCheck = panCurrent();
+      if (curCheck) {
+        var curRec0 = panPushList().filter(function (x) { return x.id === curCheck; })[0];
+        var pSurl0 = panCurrentSurl(), iSurl0 = curRec0 ? panSurlFromUrl(curRec0.url) : '';
+        if (curRec0 && panIsActivePushStatus(curRec0.status) && pSurl0 && iSurl0 && pSurl0 === iSurl0) {
+          canClaim = true;
+        }
+      }
+    }
+    if (!canClaim || !panClaimOwner(forceClaim)) return;
+
+    function beat() {
+      if (!panOwnsWorker()) return;
+      var now = Date.now();
+      gmSet(KEY_PUSH_HB, now);
+      gmSet(KEY_PUSH_OWNER, { id: panTabId(), at: now });
+    }
+    beat();
     if (!isJsdom) {
       setInterval(beat, 5000);
       // 空闲时每 4s 看一眼队列：工作页先开着、帖子后入队/重试的情况也能捡到
-      setInterval(function () { if (!panCurrent()) panNext(); }, 4000);
+      setInterval(function () { if (panOwnsWorker() && !panCurrent()) panNext(); }, 4000);
     }
     var cap = gmGet(KEY_PUSH_CAPTCHA, null);
     if (cap && panIsSharePage()) {
@@ -1715,15 +1815,30 @@
     var cur = panCurrent();
     if (cur) {
       if (isJsdom) return; // jsdom 测试里不启动 25s 分享页轮询，避免进程退出悬挂
+      var curItem = panPushList().filter(function (x) { return x.id === cur; })[0];
+      if (!curItem || !panIsActivePushStatus(curItem.status)) {
+        gmSet(KEY_PUSH_CURRENT, '');
+        setTimeout(panNext, 800);
+        return;
+      }
       if (panIsSharePage()) {
+        var pageSurl = panCurrentSurl();
+        var itemSurl = panSurlFromUrl(curItem.url);
+        if (pageSurl && itemSurl && pageSurl !== itemSurl) {
+          if (curItem.url && !panNavigating) {
+            panNavigating = true;
+            location.href = curItem.url;
+          }
+          return;
+        }
         setTimeout(function () { panRunShare(cur); }, 600);
       } else if (/login/i.test(location.pathname + location.search)) {
         panFinish(cur, 'failed', '需要登录百度网盘');
       } else {
         // 不在分享页（例如用户自己的 /disk/main 网盘主页）：绝不在这里抓文件或点按钮！
         // 若 current 对应一条有效待处理项则跳转过去，否则释放无效锁继续下一条。
-        var curItem = panPushList().filter(function (x) { return x.id === cur; })[0];
-        if (curItem && (curItem.status === 'opening' || curItem.status === 'pending') && curItem.url) {
+        if (curItem.url && !panNavigating) {
+          panNavigating = true;
           location.href = curItem.url;
         } else {
           gmSet(KEY_PUSH_CURRENT, '');
@@ -1784,11 +1899,16 @@
     if (!raw || typeof raw !== 'object') return d;
     // 老版本的购买设置只是占位（从没真下单过），升级到 rev2 时一次性回到新默认值：单次 5、每日 0
     if (raw.rev !== 2) { raw.buy = null; raw.dl = null; raw.rev = 2; }
+    var OLD_EXCLUDE_PAN_RE = 'MP3|轻量|lite|歌词|字幕|台词';
     Object.keys(d.rules).forEach(function (k) {
       var r = raw.rules && raw.rules[k];
       if (!r || typeof r !== 'object') return;
       d.rules[k].on = r.on !== false;
-      if (typeof r.re === 'string' && r.re) d.rules[k].re = r.re;
+      if (typeof r.re === 'string' && r.re) {
+        // 若老配置保存的是原封不动的旧默认排除正则，平滑升级到新默认值；用户自定义正则保持不变
+        if (k === 'excludePan' && r.re === OLD_EXCLUDE_PAN_RE) return;
+        d.rules[k].re = r.re;
+      }
     });
     if (raw.buy && typeof raw.buy === 'object') {
       d.buy.on = !!raw.buy.on;
@@ -2129,6 +2249,8 @@
     var list = pushList(), n = 0;
     list.forEach(function (p) {
       if (p.tid === tid) {
+        var panObj = (t.pan || []).filter(function (x) { return x && pushId(tid, x.url) === p.id; })[0];
+        if (panObj && panObj.excluded) return;
         p.status = 'pending';
         p.error = '';
         p.clicked = null;
@@ -2137,7 +2259,6 @@
         p.filesMeta = [];
         p.filesSrc = '';
         p.filesAt = 0;
-        var panObj = (t.pan || []).filter(function (x) { return x && pushId(tid, x.url) === p.id; })[0];
         enrichPushItem(p, panObj, t.codes || [], t.pan || []);
         n++;
       }
@@ -2263,7 +2384,7 @@
 
   function openPushWorker() {
     gmSet(KEY_PUSH_WORKER, true);
-    var url = 'https://pan.baidu.com/';
+    var url = 'https://pan.baidu.com/#spc-worker';
     try {
       if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true });
       else window.open(url, '_blank');
@@ -3319,6 +3440,7 @@
       '    <pre class="spc-eg">' +
       '判定看链接前面的标签（同一行、链接之前那段）：\n\n' +
       '  MP3：https://pan...            → 排除（推送跳过，清单里虚线）\n' +
+      '  测试链接：https://pan...        → 排除（测试/测活/试听/预览默认跳过）\n' +
       '  原档+MP3：https://pan...       → 保留（命中保留词，保留优先）\n' +
       '  下载（包含省流、包含MP3）：...  → 保留（「包含X」是在说里面带了什么）\n' +
       '  省流版：https://pan...         → 排除\n' +

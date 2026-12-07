@@ -2,9 +2,9 @@
 
 **把论坛帖子变成已解析、可限额购入、自动推送下载的采集队列——`prekikoeru` 的上游采集面板。**
 
-![Version](https://img.shields.io/badge/version-0.11.6-blue)
+![Version](https://img.shields.io/badge/version-0.11.7-blue)
 ![Userscript](https://img.shields.io/badge/userscript-Tampermonkey%20%7C%20Violentmonkey-00485B)
-![Tests](https://img.shields.io/badge/tests-210%20passing-2c8a4b)
+![Tests](https://img.shields.io/badge/tests-219%20passing-2c8a4b)
 ![Zero Build](https://img.shields.io/badge/build-single--file%20JS-4B5563)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -68,8 +68,8 @@ flowchart LR
   * **价格与按钮同源硬约束**：购买按钮只认主售价块本体、同片区或楼主同价唯一按钮，绝不拿 `999999999 SP` 自购证明块的 `verify` 下单，必要时自动抓「只看该作者」页复核；
   * 自购证明靠高价（`>= 1e8`）与关键词双重识别，落库前自动过滤，不混入清单与推送队列。
 * **网盘链接与码的精细提取**：
-  * 支持 `/s/<surl>`、`share/init?surl=` 归一、协议相对 `//`、无协议头、query 中间 `pwd`、`<a href>` 锚文本链接与中文标点截断；
-  * 明确区分 **网盘提取码**（`提取码 / pwd / code`，带英文词边界防误抓 URL 片段）与 **压缩包解压密码**（`密码 / 解压码 / 解压密码`），支持出售区整块单行 4–8 位裸数字码（如 `0721`）；
+  * 支持 `/s/<surl>`、`share/init?surl=` 统一补前导 `1` 归一去重、协议相对 `//`、无协议头、query 中间 `pwd`、`<a href>` 锚文本链接、跨楼层同楼主兜底（如 1F 公开链接 + B1F 单独卖解压码）与中文标点截断；
+  * 明确区分 **网盘提取码**（`提取码 / pwd / code`，带英文词边界防误抓 URL 片段）与 **压缩包解压密码**（`密码 / 解压码 / 解压密码`，支持带空格 ASCII 密码续段如 `KSKBL ZDJD`），支持出售区整块单行 4–8 位裸数字码（如 `0721`）；
   * **多链接共享与自动组合尝试**：正文公开多条无码链接（如本体 + 特典）+ 购买块仅 1 个 4 位提取码时自动共享补齐 `?pwd=`；存在多个候选提取码时保留 `pwdCands`，由工作页在提取码输入框依次自动尝试。
 
 ![帖子页解析卡片：自动识别 RJ、售价、网盘与提取码/解压码，并排除自购证明块](images/panel-post.png)
@@ -82,9 +82,9 @@ flowchart LR
 
 ### 3. 推送筛选、百度网盘工作页与验证码熔断
 
-* **保留优先的链接筛选**：按链接前的行标签匹配，默认排除 `MP3|轻量|lite|歌词|字幕|台词`，但命中保留词（`原档|特典|無損|无损|WAV|FLAC`）或「包含/内含/包括/附带 + 词」（如 `下载（包含省流、包含MP3）`）时不排除——宁可多推，不漏原档；清单中仍保留被跳过的链接并标为虚线。
+* **保留优先的链接筛选**：按链接前的行标签匹配，默认排除 `MP3|轻量|lite|歌词|字幕|台词|测试|测活|试听|试看|预览`，但命中保留词（`原档|特典|無損|无损|WAV|FLAC`）或「包含/内含/包括/附带 + 词」（如 `下载（包含省流、包含MP3）`）时不排除——宁可多推，不漏原档；清单中仍保留被跳过的链接并标为虚线。
 * **常驻工作页串行推送**：
-  * 点击设置页「打开推送工作页」保持一个 `pan.baidu.com` 标签页运行，每 4 秒轮询队列，连续推链间隔 4 秒以降低风控频率；
+  * 点击设置页「打开推送工作页」保持一个 `pan.baidu.com/#spc-worker` 标签页运行，通过 `spc:push:owner` 单工作页租约互斥、终态防护与当前页 `surl` 一致性校验杜绝多网盘标签页抢单或重复推送；每 4 秒轮询队列，连续推链间隔 4 秒以降低风控频率；
   * 在 `document-start` 通过 `unsafeWindow` Hook XHR/fetch，直接按 `/share/list` 与 `/api/sharedownload` 响应结构提取真实 `server_filename` 与字节大小（不靠扩展名猜，分卷/无后缀文件完整保留），并严格隔离非分享页（`/disk/main` 等用户自有网盘绝不抓取、绝不点击）；
   * **大文件客户端下载 + 小文件浏览器直下双适配**：大文件自动点「全选 → 下载 → 使用客户端下载」；小文件点击「下载」后若直接命中 `/api/sharedownload`（`errno: 0`）触发浏览器原生下载，立刻收尾记为「浏览器已下载」，绝不循环重复点下载。
 * **验证码自动暂停与跨页提醒**：
@@ -129,7 +129,7 @@ https://raw.githubusercontent.com/Sakyoriii/preprekikoeru/main/preprekikoeru.use
 
 1. 安装 [Tampermonkey](https://www.tampermonkey.net/)；
 2. 新建脚本，将仓库根目录的 [`preprekikoeru.user.js`](preprekikoeru.user.js) 全文粘贴并保存；
-3. 打开任意南+ 镜像站（`*.level-plus.net` / `*.south-plus.net` / `*.north-plus.net` / 任意 `*-plus.net|com|org`），右下角即出现 `preprekikoeru v0.11.6` 悬浮面板。
+3. 打开任意南+ 镜像站（`*.level-plus.net` / `*.south-plus.net` / `*.north-plus.net` / 任意 `*-plus.net|com|org`），右下角即出现 `preprekikoeru v0.11.7` 悬浮面板。
 
 ### 上手流程
 
@@ -149,6 +149,7 @@ https://raw.githubusercontent.com/Sakyoriii/preprekikoeru/main/preprekikoeru.use
 
 ```text
 MP3：https://pan.baidu.com/s/...              → 排除（推送跳过，清单里虚线）
+测试链接：https://pan.baidu.com/s/...          → 排除（测试/测活/试听/预览默认跳过）
 省流版：https://pan.baidu.com/s/...            → 排除
 原档+MP3：https://pan.baidu.com/s/...          → 保留（命中保留词，保留优先）
 下载（包含省流、包含MP3）：https://pan...       → 保留（剔除「包含X」短语后再判排除词）
@@ -171,7 +172,7 @@ MP3：https://pan.baidu.com/s/...              → 排除（推送跳过，清�
 | `spc:bought:v1` | 已成功购买的 `tid` 记录（最多留 500 条，防重复扣费） |
 | `spc:lastbuy:v1` | 最近一次自动购买决策诊断 |
 | `spc:push:v1` | 百度网盘推送队列（含 `pwdCands`、尝试记录、文件名与大小） |
-| `spc:push:worker` / `current` / `hb` / `captcha` | 工作页启用标志、当前锁、心跳时间、验证码暂停提醒状态 |
+| `spc:push:worker` / `owner` / `current` / `hb` / `captcha` | 工作页启用标志、单工作页租约锁、当前任务锁、心跳时间、验证码暂停提醒状态 |
 | `spc:pan:lastfiles` / `reqlog` / `cap` | 分享页接口文件列表缓存（6h）与结构化请求诊断日志 |
 
 > 脚本统一更名为 `preprekikoeru` 后，内部存储键仍保持 `spc:*` 不变，升级不会丢失旧清单和配置。
@@ -193,13 +194,13 @@ MP3：https://pan.baidu.com/s/...              → 排除（推送跳过，清�
 ### 当前验证边界
 
 * **依赖站点前端结构**：南+ 解析依赖 PHPWind 常见 DOM 结构（`h6` 售价块、`blockquote`、楼主 `uid`、`job.php?action=buytopic`），百度网盘推送依赖分享页文案与 `/share/list`、`/api/sharedownload`、`/share/verify` 接口结构；站点改版时可能需要同步适配。
-* **多标签页并发**：目前未做跨标签页存储互斥锁，建议只在单个南+ 标签页中批量点击入队，避免同时多页写入覆盖清单。
+* **多标签页并发**：百度网盘工作页已实现单工作页租约互斥（另开 `pan.baidu.com` 标签页不会抢单或重复推送）；南+ 侧清单写入未做跨标签页存储锁，仍建议只在单个南+ 标签页中批量点击入队，避免同时多页写入覆盖清单。
 * **分享根目录为文件夹**：网盘页文件列表目前只统计非目录条目（`!isdir`），若分享根目录是一个文件夹，卡片里的文件列表可能显示为空，但不影响正常推送下载。
 
 <details>
 <summary><strong>常见问题排查（点击展开）</strong></summary>
 
-* **改了脚本但面板表现没变**：看面板标题旁的版本号小字（如 `v0.11.6`），确认 Tampermonkey 里已保存最新版本并刷新了南+ 与网盘工作页。
+* **改了脚本但面板表现没变**：看面板标题旁的版本号小字（如 `v0.11.7`），确认 Tampermonkey 里已保存最新版本并刷新了南+ 与网盘工作页。
 * **开启自动购买后没有立刻买**：这是安全阀设计——刚勾上「自动购买」不会当场扣费，需要刷新页面才生效；可在设置页看「最近一次判断」或点「复制购买诊断」查看拦截原因（如 `over-post` / `over-day` / `no-button`）。
 * **推送一直停在「待推送」**：打开设置页看工作页状态是否在线；若工作页之前被关闭导致锁卡住，点「重试失败项」会自动释放锁并重新排队。
 * **提示「需验证码」**：不要连点重试，切到已打开的百度网盘工作页手动完成验证，再点横幅或南+ 面板上的「我已验证，继续」即可。
@@ -234,7 +235,7 @@ preprekikoeru.user.js
 # 安装测试依赖（仅 jsdom）
 npm install
 
-# 运行全量测试（104 解析器测试 + 106 UI/工作页测试 = 210 项）
+# 运行全量测试（107 解析器测试 + 112 UI/工作页测试 = 219 项）
 npm test
 
 # 生成面板外观静态预览 HTML（输出到 tools/_preview/）
@@ -251,8 +252,8 @@ npm run preview
 | 路径 | 内容 |
 | --- | --- |
 | `preprekikoeru.user.js` | 用户脚本主体（单文件即装即用） |
-| `tests/parser.test.js` | 解析核心、规则配置、筛选与导出单元测试（104 项） |
-| `tests/ui.test.js` | 列表/帖子面板、自动购买、推送工作页与验证码流程冒烟测试（106 项） |
+| `tests/parser.test.js` | 解析核心、规则配置、筛选与导出单元测试（107 项） |
+| `tests/ui.test.js` | 列表/帖子面板、自动购买、推送工作页与验证码流程冒烟测试（112 项） |
 | `tests/fixtures/` | 脱敏页面结构样本（仅留 DOM 骨架与技术 token） |
 | `tools/` | 样本脱敏脚本（`mask_samples.py`）、结构大纲（`outline.py`）与面板预览生成（`preview_panel.js`） |
 | `images/` | README 界面预览截图（由 `tools/preview_panel.js` 合成页面生成） |
